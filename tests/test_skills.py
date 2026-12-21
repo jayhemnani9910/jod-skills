@@ -7,7 +7,10 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGINS = ROOT / "plugins"
@@ -61,6 +64,30 @@ class AuditSetup(unittest.TestCase):
 
 class HackerNews(unittest.TestCase):
     SCRIPT = PLUGINS / "hn-daily/skills/hn-daily/fetch_hn.py"
+
+    def test_list_remembers_stories_between_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "seen.json"
+            for expected_new in (True, False):
+                hn = load_script(self.SCRIPT)
+                stories = [
+                    {"objectID": "11", "title": "First", "points": 20},
+                    {"objectID": "22", "title": "Second", "points": 10},
+                ]
+                output = StringIO()
+                with patch.object(hn, "get_front_page", return_value=(stories, "stub")), \
+                        patch.object(sys, "argv", [str(self.SCRIPT), "--state", str(state)]), \
+                        redirect_stdout(output):
+                    hn.main()
+
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["new_count"], 2 if expected_new else 0)
+                self.assertEqual(
+                    {s["objectID"]: s["is_new"] for s in result["stories"]},
+                    {"11": expected_new, "22": expected_new},
+                )
+                self.assertTrue(state.is_file())
+                self.assertEqual(json.loads(state.read_text()), ["11", "22"])
 
     def test_tags_match_whole_words_only(self):
         hn = load_script(self.SCRIPT)
